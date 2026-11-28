@@ -12,6 +12,7 @@ new dodevil_noprone[33];
 new dodevil_cowbell[33];
 new dodevil_shield[33];
 new dodevil_noflag[33];
+new dodevil_menutarget[33];
 new Float:last_origin[33][3];
 new Float:last_cowbell_time[33];
 
@@ -84,9 +85,10 @@ public plugin_init()
 	register_concmd("amx_eviluncowbell", "eviladmin_uncowbell", ADMIN_LEVEL_B, "<player> = Stop cowbell sound when target moves");
 	register_concmd("amx_evilshield", "eviladmin_shield", ADMIN_LEVEL_B, "<player> = Give target 500 health on spawn");
 	register_concmd("amx_evilunshield", "eviladmin_unshield", ADMIN_LEVEL_B, "<player> = Remove shield effect from target");
-    register_concmd("amx_evilnoflag", "eviladmin_noflag", ADMIN_LEVEL_B, "<player> = Block target from capturing flags");
-    register_concmd("amx_evilunnoflag", "eviladmin_unnoflag", ADMIN_LEVEL_B, "<player> = Allow target to capture flags again");
+	register_concmd("amx_evilnoflag", "eviladmin_noflag", ADMIN_LEVEL_B, "<player> = Block target from capturing flags");
+	register_concmd("amx_evilunnoflag", "eviladmin_unnoflag", ADMIN_LEVEL_B, "<player> = Allow target to capture flags again");
 	register_concmd("amx_rules", "eviladmin_rules", ADMIN_LEVEL_B, "<player> = Play the rules sound for target");
+	register_concmd("amx_evilmenu", "eviladmin_menu", ADMIN_LEVEL_B, "- Opens the Evil Admin player menu");
 
 	register_cvar("sv_evil_spshellthick", "25") // Cvar for controlling the glow shell thickness	
 	register_event("CurWeapon", "check_evilmelee", "be", "1=1");
@@ -94,9 +96,9 @@ public plugin_init()
 	register_event("SetFOV", "check_evilvision", "be", "1!160");
 	register_event("ResetHUD", "evil_respawn", "be");
 
-    // Register flag capture prevention
-    register_event("ControlPoint", "check_flag_capture", "be");
-    register_event("RoundState", "check_flag_capture", "a");
+	// Register flag capture prevention
+	register_event("ControlPoint", "check_flag_capture", "be");
+	register_event("RoundState", "check_flag_capture", "a");
 
 	register_clcmd("say", "check_evilstfu");
 	register_clcmd("say_team", "check_evilstfu");
@@ -1471,4 +1473,418 @@ public eviladmin_unnoflag(id, level, cid)
         client_print(id, print_chat, "[DoD EvilAdmin] ADMIN %s did not find player (%s) to allow flag capture!", adminname, arg);
     }
     return PLUGIN_HANDLED;
+}
+
+/* ============================================================
+ * amx_evilmenu - Admin menu to select a player and invoke
+ * an EvilAdmin command on them.
+ * ============================================================ */
+
+public eviladmin_menu(id, level, cid)
+{
+	if (!cmd_access(id, level, cid, 0))
+	{
+		return PLUGIN_HANDLED;
+	}
+
+	eviladmin_show_playermenu(id);
+
+	return PLUGIN_HANDLED;
+}
+
+eviladmin_show_playermenu(id)
+{
+	new menu = menu_create("\yDoD EvilAdmin - Select Player", "eviladmin_playermenu_handler");
+	new callback = menu_makecallback("eviladmin_playermenu_callback");
+
+	new players[32], inum;
+	get_players(players, inum);
+
+	new name[MAX_NAME_LENGTH], info[5];
+
+	for (new i = 0; i < inum; i++)
+	{
+		get_user_name(players[i], name, charsmax(name));
+		num_to_str(players[i], info, charsmax(info));
+		menu_additem(menu, name, info, 0, callback);
+	}
+
+	menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
+	menu_display(id, menu, 0);
+
+	return PLUGIN_HANDLED;
+}
+
+public eviladmin_playermenu_callback(id, menu, item)
+{
+	new info[5], name[MAX_NAME_LENGTH];
+	new item_access, item_callback;
+	menu_item_getinfo(menu, item, item_access, info, charsmax(info), name, charsmax(name), item_callback);
+
+	new target = str_to_num(info);
+
+	if (!is_user_connected(target))
+	{
+		return ITEM_DISABLED;
+	}
+
+	new tags[48];
+	tags[0] = 0;
+	new is_self = (target == id);
+	new has_immunity = (get_user_flags(target) & ADMIN_IMMUNITY) ? 1 : 0;
+
+	if (is_self)
+	{
+		format(tags, charsmax(tags), "%s \y(You)\w", tags);
+	}
+	if (is_user_bot(target))
+	{
+		format(tags, charsmax(tags), "%s \y(Bot)\w", tags);
+	}
+	if (has_immunity)
+	{
+		format(tags, charsmax(tags), "%s \r(Admin)\w", tags);
+	}
+
+	if (tags[0] != 0)
+	{
+		new taggedname[MAX_NAME_LENGTH + 48];
+		formatex(taggedname, charsmax(taggedname), "%s%s", name, tags);
+		menu_item_setname(menu, item, taggedname);
+	}
+
+	if (is_self)
+	{
+		return ITEM_DISABLED;
+	}
+
+	if (has_immunity && !(get_user_flags(id) & ADMIN_IMMUNITY))
+	{
+		return ITEM_DISABLED;
+	}
+
+	return ITEM_ENABLED;
+}
+
+public eviladmin_playermenu_handler(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		return PLUGIN_HANDLED;
+	}
+
+	new info[5], name[MAX_NAME_LENGTH];
+	new item_access, item_callback;
+	menu_item_getinfo(menu, item, item_access, info, charsmax(info), name, charsmax(name), item_callback);
+	menu_destroy(menu);
+
+	new target = str_to_num(info);
+
+	if (!is_user_connected(target))
+	{
+		client_print(id, print_chat, "[DoD EvilAdmin] That player is no longer connected!");
+		return PLUGIN_HANDLED;
+	}
+
+	if (target == id)
+	{
+		client_print(id, print_chat, "[DoD EvilAdmin] You cannot use the menu on yourself!");
+		return PLUGIN_HANDLED;
+	}
+
+	if ((get_user_flags(target) & ADMIN_IMMUNITY) && !(get_user_flags(id) & ADMIN_IMMUNITY))
+	{
+		client_print(id, print_chat, "[DoD EvilAdmin] That player has immunity!");
+		return PLUGIN_HANDLED;
+	}
+
+	dodevil_menutarget[id] = target;
+	eviladmin_show_actionmenu(id, target);
+
+	return PLUGIN_HANDLED;
+}
+
+eviladmin_show_actionmenu(id, target)
+{
+	new targetname[MAX_NAME_LENGTH];
+	get_user_name(target, targetname, charsmax(targetname));
+
+	new title[64];
+	formatex(title, charsmax(title), "\yEvilAdmin - %s", targetname);
+
+	new menu = menu_create(title, "eviladmin_actionmenu_handler");
+
+	menu_additem(menu, "Slay (explosion)", "1");
+	menu_additem(menu, "Melee only", "2");
+	menu_additem(menu, "Remove melee restriction", "3");
+	menu_additem(menu, "Mirror Damage ON", "4");
+	menu_additem(menu, "Mirror Damage OFF", "5");
+	menu_additem(menu, "Low Health (1hp) ON", "6");
+	menu_additem(menu, "Low Health OFF", "7");
+	menu_additem(menu, "90hp Spawn ON", "8");
+	menu_additem(menu, "90hp Spawn OFF", "9");
+	menu_additem(menu, "Glow ON", "10");
+	menu_additem(menu, "Glow OFF", "11");
+	menu_additem(menu, "STFU ON", "12");
+	menu_additem(menu, "STFU OFF", "13");
+	menu_additem(menu, "Pimpslap", "14");
+	menu_additem(menu, "Bury", "15");
+	menu_additem(menu, "Unbury", "16");
+	menu_additem(menu, "Kick", "17");
+	menu_additem(menu, "Vision (NVG) ON", "18");
+	menu_additem(menu, "Vision OFF", "19");
+	menu_additem(menu, "No Prone ON", "20");
+	menu_additem(menu, "No Prone OFF", "21");
+	menu_additem(menu, "Cowbell ON", "22");
+	menu_additem(menu, "Cowbell OFF", "23");
+	menu_additem(menu, "Shield (400hp) ON", "24");
+	menu_additem(menu, "Shield OFF", "25");
+	menu_additem(menu, "No Flag Capture ON", "26");
+	menu_additem(menu, "No Flag Capture OFF", "27");
+	menu_additem(menu, "Play Rules Sound", "28");
+
+	menu_setprop(menu, MPROP_EXIT, MEXIT_ALL);
+	menu_display(id, menu, 0);
+
+	return PLUGIN_HANDLED;
+}
+
+public eviladmin_actionmenu_handler(id, menu, item)
+{
+	if (item == MENU_EXIT)
+	{
+		menu_destroy(menu);
+		return PLUGIN_HANDLED;
+	}
+
+	new info[5], name[32];
+	new item_access, item_callback;
+	menu_item_getinfo(menu, item, item_access, info, charsmax(info), name, charsmax(name), item_callback);
+	menu_destroy(menu);
+
+	new action = str_to_num(info);
+	new target = dodevil_menutarget[id];
+
+	if (!is_user_connected(target))
+	{
+		client_print(id, print_chat, "[DoD EvilAdmin] That player is no longer connected!");
+		return PLUGIN_HANDLED;
+	}
+
+	new adminname[32], targetname[32];
+	get_user_name(id, adminname, charsmax(adminname));
+	get_user_name(target, targetname, charsmax(targetname));
+
+	switch (action)
+	{
+		case 1:
+		{
+			evil_slay(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] You have been slayed with a big explosion!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s made %s burn in a fire explosion!", adminname, targetname);
+		}
+		case 2:
+		{
+			dodevil_melee[target] = 1;
+			evil_melee(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] You are only allowed to use your Knife/Spade now!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s forces %s to use melee weapons only!", adminname, targetname);
+		}
+		case 3:
+		{
+			dodevil_melee[target] = 0;
+			evil_killrespawn(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] You can use all weapons again!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s allowed %s to use all weapons again!", adminname, targetname);
+		}
+		case 4:
+		{
+			dodevil_mirrordmg[target] = 1;
+			client_print(target, print_chat, "[DoD EvilAdmin] MirrorDamage has been enabled on you!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s enabled MirrorDamage on %s!", adminname, targetname);
+		}
+		case 5:
+		{
+			dodevil_mirrordmg[target] = 0;
+			client_print(target, print_chat, "[DoD EvilAdmin] MirrorDamage has been disabled on you again!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s disabled MirrorDamage on %s again!", adminname, targetname);
+		}
+		case 6:
+		{
+			dodevil_lowhealth[target] = 1;
+			evil_lowhealth(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] You are set to only have 1hp!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s reduced %s's spawnhealth to 1hp!", adminname, targetname);
+		}
+		case 7:
+		{
+			dodevil_lowhealth[target] = 0;
+			evil_killrespawn(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] Your spawnhealth was reset to 100hp!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s reset %s's spawnhealth to 100hp again!", adminname, targetname);
+		}
+		case 8:
+		{
+			dodevil_health90[target] = 1;
+			evil_health90(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] You are set to only have 90hp!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s reduced %s's spawnhealth to 90hp!", adminname, targetname);
+		}
+		case 9:
+		{
+			dodevil_health90[target] = 0;
+			evil_killrespawn(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] Your spawnhealth was reset to 100hp!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s reset %s's spawnhealth to 100hp again!", adminname, targetname);
+		}
+		case 10:
+		{
+			dodevil_glow[target] = 1;
+			evil_glow(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] You are glowing in your team's color now!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s made %s glow in his team's color!", adminname, targetname);
+		}
+		case 11:
+		{
+			new SPShell = get_cvar_num("sv_evil_spshellthick");
+			dodevil_glow[target] = 0;
+			set_user_rendering(target, kRenderFxGlowShell, 0, 0, 0, kRenderNormal, SPShell);
+			client_print(target, print_chat, "[DoD EvilAdmin] You are not glowing anymore!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s removed the glow from %s again!", adminname, targetname);
+		}
+		case 12:
+		{
+			dodevil_stfu[target] = 1;
+			evil_stfu(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] You were made shut up! No Chat, no VoiceComm!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s made %s shut up!", adminname, targetname);
+		}
+		case 13:
+		{
+			dodevil_stfu[target] = 0;
+			if (get_speak(target))
+			{
+				set_speak(target, SPEAK_NORMAL);
+			}
+			client_print(target, print_chat, "[DoD EvilAdmin] You are allowed to use Chat & VoiceComm again!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s allowed %s to use Chat & VoiceComm again!", adminname, targetname);
+		}
+		case 14:
+		{
+			evil_pimpslap(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] You are being pimp slapped!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s pimp slaps %s to death!", adminname, targetname);
+		}
+		case 15:
+		{
+			dodevil_bury[target] = 1;
+			evil_bury(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] You have been buried into the ground!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s has buried %s into the ground!", adminname, targetname);
+		}
+		case 16:
+		{
+			dodevil_bury[target] = 0;
+			evil_unbury(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] You are not buried anymore!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s unburied %s again!", adminname, targetname);
+		}
+		case 17:
+		{
+			evil_kick(target);
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s kicked %s's ass off the server with a big boot!", adminname, targetname);
+			eviladmin_show_playermenu(id);
+			return PLUGIN_HANDLED;
+		}
+		case 18:
+		{
+			dodevil_vision[target] = 1;
+			evil_vision(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] Your view has been changed!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s has changed %s's view a little bit!", adminname, targetname);
+		}
+		case 19:
+		{
+			dodevil_vision[target] = 0;
+			evil_unvision(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] Your view has been normalized!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s normalized %s's view again!", adminname, targetname);
+		}
+		case 20:
+		{
+			evil_noprone(target);
+			client_print(target, print_chat, "[DoD EvilAdmin] Your cannot go prone anymore!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s disallowed proning for %s!", adminname, targetname);
+		}
+		case 21:
+		{
+			dodevil_noprone[target] = 0;
+			client_print(target, print_chat, "[DoD EvilAdmin] You are allowed to prone again!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s allowed proning for %s again!", adminname, targetname);
+		}
+		case 22:
+		{
+			dodevil_cowbell[target] = 1;
+			new Float:current_origin[3];
+			entity_get_vector(target, EV_VEC_origin, current_origin);
+			last_origin[target][0] = current_origin[0];
+			last_origin[target][1] = current_origin[1];
+			last_origin[target][2] = current_origin[2];
+			client_print(target, print_chat, "[DoD EvilAdmin] You have been cursed with the cowbell!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s gave %s the cowbell curse!", adminname, targetname);
+		}
+		case 23:
+		{
+			dodevil_cowbell[target] = 0;
+			client_print(target, print_chat, "[DoD EvilAdmin] The cowbell curse has been lifted!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s removed the cowbell curse from %s!", adminname, targetname);
+		}
+		case 24:
+		{
+			dodevil_shield[target] = 1;
+			evil_shield(target);
+			if (ishatsloaded > -1)
+			{
+				server_cmd("amx_givehat ^"%s^" 3", target);
+				server_exec();
+			}
+			client_print(target, print_chat, "[DoD EvilAdmin] You have been given a shield with 400 health!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s gave %s a shield with 400 health!", adminname, targetname);
+		}
+		case 25:
+		{
+			dodevil_shield[target] = 0;
+			set_user_health(target, 100);
+			if (ishatsloaded > -1)
+			{
+				server_cmd("amx_hats_remove ^"%s^"", target);
+				server_exec();
+			}
+			client_print(target, print_chat, "[DoD EvilAdmin] Your shield has been removed and health normalized!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s removed %s's shield!", adminname, targetname);
+		}
+		case 26:
+		{
+			dodevil_noflag[target] = 1;
+			client_print(target, print_chat, "[DoD EvilAdmin] You have been blocked from capturing flags!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s blocked %s from capturing flags!", adminname, targetname);
+		}
+		case 27:
+		{
+			dodevil_noflag[target] = 0;
+			client_print(target, print_chat, "[DoD EvilAdmin] You can now capture flags again!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s allowed %s to capture flags again!", adminname, targetname);
+		}
+		case 28:
+		{
+			evilplay_sound(target, rules);
+			client_print(target, print_chat, "[DoD EvilAdmin] You have been played the rules sound!");
+			client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s played the rules sound for %s!", adminname, targetname);
+		}
+	}
+
+	eviladmin_show_actionmenu(id, target);
+
+	return PLUGIN_HANDLED;
 }
