@@ -85,8 +85,6 @@ public plugin_init()
 	register_concmd("amx_eviluncowbell", "eviladmin_uncowbell", ADMIN_LEVEL_B, "<player> = Stop cowbell sound when target moves");
 	register_concmd("amx_evilshield", "eviladmin_shield", ADMIN_LEVEL_B, "<player> = Give target 500 health on spawn");
 	register_concmd("amx_evilunshield", "eviladmin_unshield", ADMIN_LEVEL_B, "<player> = Remove shield effect from target");
-	register_concmd("amx_evilnoflag", "eviladmin_noflag", ADMIN_LEVEL_B, "<player> = Block target from capturing flags");
-	register_concmd("amx_evilunnoflag", "eviladmin_unnoflag", ADMIN_LEVEL_B, "<player> = Allow target to capture flags again");
 	register_concmd("amx_rules", "eviladmin_rules", ADMIN_LEVEL_B, "<player> = Play the rules sound for target");
 	register_concmd("amx_evilmenu", "eviladmin_menu", ADMIN_LEVEL_B, "- Opens the Evil Admin player menu");
 
@@ -95,10 +93,6 @@ public plugin_init()
 
 	register_event("SetFOV", "check_evilvision", "be", "1!160");
 	register_event("ResetHUD", "evil_respawn", "be");
-
-	// Register flag capture prevention
-	register_event("ControlPoint", "check_flag_capture", "be");
-	register_event("RoundState", "check_flag_capture", "a");
 
 	register_clcmd("say", "check_evilstfu");
 	register_clcmd("say_team", "check_evilstfu");
@@ -1401,79 +1395,9 @@ public eviladmin_uncowbell(id, level, cid)
 	}
 	return PLUGIN_HANDLED;
 }
-public check_flag_capture()
-{
-    new players[32], num;
-    get_players(players, num, "a"); // Get all alive players
-    
-    for (new i = 0; i < num; i++)
-    {
-        new id = players[i];
-        if (dodevil_noflag[id] == 1)
-        {
-            // Slightly teleport player to break flag capture
-            new Float:origin[3];
-            entity_get_vector(id, EV_VEC_origin, origin);
-            origin[2] += 5.0;
-            entity_set_vector(id, EV_VEC_origin, origin);
-            
-            client_print(id, print_center, "[DoD EvilAdmin] You cannot capture flags!");
-        }
-    }
-    return PLUGIN_CONTINUE;
-}
 
-public eviladmin_noflag(id, level, cid)
-{
-    if (!cmd_access(id, level, cid, 2))
-    {
-        return PLUGIN_HANDLED;
-    }
-    new adminname[32];
-    new arg[32];
-    read_argv(1, arg, 31);
-    new eviltarget = cmd_target(id, arg, CMDTARGET_OBEY_IMMUNITY | CMDTARGET_ALLOW_SELF | CMDTARGET_NO_BOTS);
-    if (eviltarget)
-    {
-        new eviltargetname[32];
-        get_user_name(id, adminname, 31);
-        get_user_name(eviltarget, eviltargetname, 31);
 
-        dodevil_noflag[eviltarget] = 1;
 
-        client_print(eviltarget, print_chat, "[DoD EvilAdmin] You have been blocked from capturing flags!");
-        client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s blocked %s from capturing flags!", adminname, eviltargetname);
-    } else {
-        client_print(id, print_chat, "[DoD EvilAdmin] ADMIN %s did not find player (%s) to block from flags!", adminname, arg);
-    }
-    return PLUGIN_HANDLED;
-}
-
-public eviladmin_unnoflag(id, level, cid)
-{
-    if (!cmd_access(id, level, cid, 2))
-    {
-        return PLUGIN_HANDLED;
-    }
-    new adminname[32];
-    new arg[32];
-    read_argv(1, arg, 31);
-    new eviltarget = cmd_target(id, arg, CMDTARGET_OBEY_IMMUNITY | CMDTARGET_ALLOW_SELF | CMDTARGET_NO_BOTS);
-    if (eviltarget)
-    {
-        new eviltargetname[32];
-        get_user_name(id, adminname, 31);
-        get_user_name(eviltarget, eviltargetname, 31);
-
-        dodevil_noflag[eviltarget] = 0;
-
-        client_print(eviltarget, print_chat, "[DoD EvilAdmin] You can now capture flags again!");
-        client_print(0, print_chat, "[DoD EvilAdmin] ADMIN %s allowed %s to capture flags again!", adminname, eviltargetname);
-    } else {
-        client_print(id, print_chat, "[DoD EvilAdmin] ADMIN %s did not find player (%s) to allow flag capture!", adminname, arg);
-    }
-    return PLUGIN_HANDLED;
-}
 
 /* ============================================================
  * amx_evilmenu - Admin menu to select a player and invoke
